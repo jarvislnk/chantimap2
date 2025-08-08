@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChantiMap - Mini-Map GPS pour Chantier</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.10.377/pdf.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            touch-action: manipulation;
+            overscroll-behavior: none;
+        }
+        
+        #map-container {
+            transition: transform 0.3s ease-out;
+        }
+        
+        #user-marker {
+            transition: transform 0.2s ease-out;
+        }
+        
+        .floating-menu {
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+        }
+        
+        .toggle-switch {
+            width: 44px;
+            height: 24px;
+        }
+        
+        .toggle-switch::after {
+            content: '';
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background-color: white;
+            transition: transform 0.3s;
+        }
+        
+        input:checked + .toggle-switch::after {
+            transform: translateX(20px);
+        }
+        
+        .modal {
+            transition: opacity 0.2s ease, visibility 0.2s ease;
+        }
+        
+        .modal-content {
+            transform: translateY(20px);
+            transition: transform 0.3s ease;
+        }
+        
+        .modal.active {
+            opacity: 1;
+            visibility: visible;
+        }
+        
+        .modal.active .modal-content {
+            transform: translateY(0);
+        }
+        
+        .calibration-point {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            position: absolute;
+            transform: translate(-50%, -50%);
+        }
+        
+        #map-image {
+            max-width: none;
+            user-select: none;
+            -webkit-user-drag: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800 relative h-screen overflow-hidden">
+    <!-- Main Map Container -->
+    <div id="map-container" class="absolute inset-0 bg-gray-200 overflow-hidden flex items-center justify-center">
+        <div id="map-wrapper" class="relative">
+            <img id="map-image" class="max-w-none" src="" alt="Plan du chantier">
+            <div id="calibration-point-a" class="calibration-point bg-blue-600 hidden"></div>
+            <div id="calibration-point-b" class="calibration-point bg-red-600 hidden"></div>
+            <div id="user-marker" class="absolute w-8 h-8 -ml-4 -mt-4 hidden">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M12 2C8.13 2 5 5.13 5 9C5 14.25 12 22 12 22C12 22 19 14.25 19 9C19 5.13 15.87 2 12 2Z" fill="#3B82F6"/>
+                    <path d="M12 12C13.6569 12 15 10.6569 15 9C15 7.34315 13.6569 6 12 6C10.3431 6 9 7.34315 9 9C9 10.6569 10.3431 12 12 12Z" fill="white"/>
+                    <path d="M12 12L16 16" stroke="white" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Floating Menu -->
+    <div class="floating-menu fixed bottom-6 right-6 bg-white rounded-xl p-3 shadow-lg z-10 flex flex-col space-y-3">
+        <button id="import-btn" class="p-3 bg-blue-100 text-blue-700 rounded-lg hover:bg-blue-200 transition-colors">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            </svg>
+        </button>
+        <button id="calibrate-btn" class="p-3 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50" disabled>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3" />
+            </svg>
+        </button>
+        <div class="flex items-center justify-between px-2">
+            <span class="text-sm font-medium text-gray-700">Rotation</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+                <input id="rotation-toggle" type="checkbox" class="sr-only peer" checked>
+                <div class="toggle-switch bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:bg-blue-600"></div>
+            </label>
+        </div>
+        <div class="flex items-center justify-between px-2">
+            <span class="text-sm font-medium text-gray-700">GPS</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+                <input id="gps-toggle" type="checkbox" class="sr-only peer" checked>
+                <div class="toggle-switch bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:bg-blue-600"></div>
+            </label>
+        </div>
+    </div>
+    
+    <!-- Status Bar -->
+    <div class="fixed top-0 left-0 right-0 bg-white bg-opacity-90 p-2 flex justify-between items-center text-sm z-10">
+        <div id="gps-status" class="flex items-center text-gray-500">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            <span>GPS: <span id="gps-status-text">Désactivé</span></span>
+        </div>
+        <div id="compass-status" class="flex items-center text-gray-500">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>Boussole: <span id="compass-status-text">Désactivée</span></span>
+        </div>
+    </div>
+    
+    <!-- Import Modal -->
+    <div id="import-modal" class="modal fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-20 opacity-0 invisible">
+        <div class="modal-content bg-white rounded-xl p-6 w-full max-w-md">
+            <h3 class="text-xl font-bold mb-4">Importer un plan</h3>
+            <div class="space-y-4">
+                <div class="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center">
+                    <input type="file" id="file-input" accept=".pdf,.jpg,.jpeg,.png" class="hidden">
+                    <label for="file-input" class="cursor-pointer">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mx-auto text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                        </svg>
+                        <p class="mt-2 text-sm text-gray-600">Glissez-déposez un fichier ou cliquez pour sélectionner</p>
+                        <p class="text-xs text-gray-500 mt-1">Formats supportés: PDF, JPG, PNG</p>
+                    </label>
+                </div>
+                <div id="file-preview" class="hidden mt-4">
+                    <h4 class="font-medium mb-2">Aperçu:</h4>
+                    <img id="preview-image" src="" alt="Aperçu du plan" class="max-h-40 mx-auto border border-gray-200">
+                </div>
+            </div>
+            <div class="flex justify-end space-x-3 mt-6">
+                <button id="cancel-import" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Annuler</button>
+                <button id="confirm-import" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50" disabled>Confirmer</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Calibration Modal -->
+    <div id="calibration-modal" class="modal fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-20 opacity-0 invisible">
+        <div class="modal-content bg-white rounded-xl p-6 w-full max-w-md">
+            <h3 class="text-xl font-bold mb-4">Calibrer la carte</h3>
+            <p class="text-sm text-gray-600 mb-4">Cliquez sur deux points du plan et entrez leurs coordonnées GPS réelles.</p>
+            
+            <div class="space-y-4">
+                <div class="border border-gray-200 rounded-lg p-4">
+                    <h4 class="font-medium mb-2 flex items-center">
+                        <span class="w-6 h-6 bg-blue-600 text-white rounded-full flex items-center justify-center mr-2">A</span>
+                        Point A
+                    </h4>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-sm text-gray-600 mb-1">Latitude</label>
+                            <input type="number" id="point-a-lat" class="w-full p-2 border border-gray-300 rounded" placeholder="48.8566">
+                        </div>
+                        <div>
+                            <label class="block text-sm text-gray-600 mb-1">Longitude</label>
+                            <input type="number" id="point-a-lon" class="w-full p-2 border border-gray-300 rounded" placeholder="2.3522">
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="border border-gray-200 rounded-lg p-4">
+                    <h4 class="font-medium mb-2 flex items-center">
+                        <span class="w-6 h-6 bg-red-600 text-white rounded-full flex items-center justify-center mr-2">B</span>
+                        Point B
+                    </h4>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-sm text-gray-600 mb-1">Latitude</label>
+                            <input type="number" id="point-b-lat" class="w-full p-2 border border-gray-300 rounded" placeholder="48.8584">
+                        </div>
+                        <div>
+                            <label class="block text-sm text-gray-600 mb-1">Longitude</label>
+                            <input type="number" id="point-b-lon" class="w-full p-2 border border-gray-300 rounded" placeholder="2.2945">
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="flex justify-end space-x-3 mt-6">
+                <button id="cancel-calibration" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Annuler</button>
+                <button id="confirm-calibration" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50" disabled>Confirmer</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Help Modal -->
+    <div id="help-modal" class="modal fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-20 opacity-0 invisible">
+        <div class="modal-content bg-white rounded-xl p-6 w-full max-w-md">
+            <h3 class="text-xl font-bold mb-4">Aide</h3>
+            <div class="space-y-3 text-sm text-gray-700">
+                <p><strong>1. Importation du plan</strong><br>Importez un plan de chantier au format PDF, JPG ou PNG depuis votre appareil.</p>
+                <p><strong>2. Calibration</strong><br>Sélectionnez deux points sur le plan et entrez leurs coordonnées GPS réelles pour calibrer la carte.</p>
+                <p><strong>3. Navigation</strong><br>La carte affiche votre position en temps réel et s'oriente automatiquement selon votre direction.</p>
+                <p><strong>4. Contrôles</strong><br>Activez/désactivez le suivi GPS et la rotation automatique via les boutons du menu.</p>
+            </div>
+            <div class="flex justify-end mt-6">
+                <button id="close-help" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Fermer</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Help Button -->
+    <button id="help-btn" class="fixed bottom-6 left-6 bg-white p-3 rounded-full shadow-lg z-10">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+    </button>
+
+    <script>
+        // Initialize PDF.js
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.10.377/pdf.worker.min.js';
+        
+        // App State
+        const state = {
+            mapImage: null,
+            calibrationPoints: {
+                a: { x: 0, y: 0, lat: 0, lon: 0 },
+                b: { x: 0, y: 0, lat: 0, lon: 0 }
+            },
+            userPosition: { lat: 0, lon: 0, accuracy: 0 },
+            userHeading: 0,
+            gpsActive: true,
+            rotationActive: true,
+            calibrationComplete: false,
+            scale: 1, // pixels per meter
+            mapRotation: 0,
+            mapOffset: { x: 0, y: 0 }
+        };
+        
+        // DOM Elements
+        const elements = {
+            mapContainer: document.getElementById('map-container'),
+            mapWrapper: document.getElementById('map-wrapper'),
+            mapImage: document.getElementById('map-image'),
+            userMarker: document.getElementById('user-marker'),
+            calibrationPointA: document.getElementById('calibration-point-a'),
+            calibrationPointB: document.getElementById('calibration-point-b'),
+            
+            // Buttons
+            importBtn: document.getElementById('import-btn'),
+            calibrateBtn: document.getElementById('calibrate-btn'),
+            helpBtn: document.getElementById('help-btn'),
+            
+            // Toggles
+            rotationToggle: document.getElementById('rotation-toggle'),
+            gpsToggle: document.getElementById('gps-toggle'),
+            
+            // Status
+            gpsStatusText: document.getElementById('gps-status-text'),
+            compassStatusText: document.getElementById('compass-status-text'),
+            
+            // Modals
+            importModal: document.getElementById('import-modal'),
+            calibrationModal: document.getElementById('calibration-modal'),
+            helpModal: document.getElementById('help-modal'),
+            
+            // Import Modal
+            fileInput: document.getElementById('file-input'),
+            filePreview: document.getElementById('file-preview'),
+            previewImage: document.getElementById('preview-image'),
+            cancelImport: document.getElementById('cancel-import'),
+            confirmImport: document.getElementById('confirm-import'),
+            
+            // Calibration Modal
+            pointALat: document.getElementById('point-a-lat'),
+            pointALon: document.getElementById('point-a-lon'),
+            pointBLat: document.getElementById('point-b-lat'),
+            pointBLon: document.getElementById('point-b-lon'),
+            cancelCalibration: document.getElementById('cancel-calibration'),
+            confirmCalibration: document.getElementById('confirm-calibration'),
+            
+            // Help Modal
+            closeHelp: document.getElementById('close-help')
+        };
+        
+        // Event Listeners
+        elements.importBtn.addEventListener('click', openImportModal);
+        elements.calibrateBtn.addEventListener('click', openCalibrationModal);
+        elements.helpBtn.addEventListener('click', openHelpModal);
+        
+        elements.rotationToggle.addEventListener('change', toggleRotation);
+        elements.gpsToggle.addEventListener('change', toggleGPS);
+        
+        elements.fileInput.addEventListener('change', handleFileSelect);
+        elements.cancelImport.addEventListener('click', closeImportModal);
+        elements.confirmImport.addEventListener('click', confirmImport);
+        
+        elements.cancelCalibration.addEventListener('click', closeCalibrationModal);
+        elements.confirmCalibration.addEventListener('click', confirmCalibration);
+        
+        elements.closeHelp.addEventListener('click', closeHelpModal);
+        
+        // Map click handler for calibration points
+        elements.mapImage.addEventListener('click', handleMapClick);
+        
+        // Initialize the app
+        function init() {
+            // Check for saved state in localStorage
+            loadState();
+            
+            // Set up event listeners for device orientation
+            if (window.DeviceOrientationEvent) {
+                window.addEventListener('deviceorientation', handleOrientation);
+            } else {
+                console.log("Device orientation not supported");
+                elements.compassStatusText.textContent = "Non supportée";
+            }
+            
+            // Set up geolocation
+            if (navigator.geolocation) {
+                startWatchingPosition();
+            } else {
+                console.log("Geolocation not supported");
+                elements.gpsStatusText.textContent = "Non supporté";
+                elements.gpsToggle.checked = false;
+                elements.gpsToggle.disabled = true;
+            }
+            
+            // Update UI based on initial state
+            updateUI();
+        }
+        
+        // Load state from localStorage
+        function loadState() {
+            const savedState = localStorage.getItem('chantiMapState');
+            if (savedState) {
+                const parsedState = JSON.parse(savedState);
+                
+                // Only load certain properties to prevent security issues
+                state.calibrationComplete = parsedState.calibrationComplete || false;
+                state.calibrationPoints = parsedState.calibrationPoints || state.calibrationPoints;
+                state.scale = parsedState.scale || state.scale;
+                state.gpsActive = parsedState.gpsActive !== undefined ? parsedState.gpsActive : true;
+                state.rotationActive = parsedState.rotationActive !== undefined ? parsedState.rotationActive : true;
+                
+                // Set toggle states
+                elements.gpsToggle.checked = state.gpsActive;
+                elements.rotationToggle.checked = state.rotationActive;
+                
+                // If we have a saved image, load it
+                if (parsedState.mapImageData) {
+                    elements.mapImage.src = parsedState.mapImageData;
+                    elements.mapImage.onload = function() {
+                        state.mapImage = elements.mapImage;
+                        elements.calibrateBtn.disabled = false;
+                        
+                        if (state.calibrationComplete) {
+                            showCalibrationPoints();
+                        }
+                    };
+                }
+            }
+        }
+        
+        // Save state to localStorage
+        function saveState() {
+            const stateToSave = {
+                calibrationComplete: state.calibrationComplete,
+                calibrationPoints: state.calibrationPoints,
+                scale: state.scale,
+                gpsActive: state.gpsActive,
+                rotationActive: state.rotationActive,
+                mapImageData: state.mapImage ? state.mapImage.src : null
+            };
+            
+            localStorage.setItem('chantiMapState', JSON.stringify(stateToSave));
+        }
+        
+        // Update UI based on current state
+        function updateUI() {
+            // Update status indicators
+            elements.gpsStatusText.textContent = state.gpsActive ? "Actif" : "Désactivé";
+            elements.compassStatusText.textContent = state.rotationActive ? "Active" : "Désactivée";
+            
+            // Enable/disable calibration button
+            elements.calibrateBtn.disabled = !state.mapImage;
+        }
+        
+        // File handling
+        function openImportModal() {
+            elements.importModal.classList.add('active');
+        }
+        
+        function closeImportModal() {
+            elements.importModal.classList.remove('active');
+            elements.fileInput.value = '';
+            elements.filePreview.classList.add('hidden');
+            elements.confirmImport.disabled = true;
+        }
+        
+        function handleFileSelect(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            
+            if (file.type === 'application/pdf') {
+                // Handle PDF file
+                reader.onload = function(e) {
+                    const typedArray = new Uint8Array(e.target.result);
+                    
+                    // Using PDF.js to render the first page as an image
+                    pdfjsLib.getDocument(typedArray).promise.then(function(pdf) {
+                        return pdf.getPage(1);
+                    }).then(function(page) {
+                        const viewport = page.getViewport({ scale: 1.5 });
+                        const canvas = document.createElement('canvas');
+                        const context = canvas.getContext('2d');
+                        canvas.height = viewport.height;
+                        canvas.width = viewport.width;
+                        
+                        return page.render({
+                            canvasContext: context,
+                            viewport: viewport
+                        }).promise.then(function() {
+                            return canvas.toDataURL('image/png');
+                        });
+                    }).then(function(dataUrl) {
+                        elements.previewImage.src = dataUrl;
+                        elements.filePreview.classList.remove('hidden');
+                        elements.confirmImport.disabled = false;
+                    }).catch(function(error) {
+                        console.error('PDF rendering error:', error);
+                        alert("Erreur lors du chargement du PDF");
+                    });
+                };
+                
+                reader.readAsArrayBuffer(file);
+            } else {
+                // Handle image file
+                reader.onload = function(e) {
+                    elements.previewImage.src = e.target.result;
+                    elements.filePreview.classList.remove('hidden');
+                    elements.confirmImport.disabled = false;
+                };
+                reader.readAsDataURL(file);
+            }
+        }
+        
+        function confirmImport() {
+            state.mapImage = elements.previewImage;
+            elements.mapImage.src = elements.previewImage.src;
+            
+            // Reset calibration when importing a new map
+            state.calibrationComplete = false;
+            state.calibrationPoints = {
+                a: { x: 0, y: 0, lat: 0, lon: 0 },
+                b: { x: 0, y: 0, lat: 0, lon: 0 }
+            };
+            
+            elements.calibrationPointA.classList.add('hidden');
+            elements.calibrationPointB.classList.add('hidden');
+            
+            elements.calibrateBtn.disabled = false;
+            closeImportModal();
+            
+            // Center the map
+            centerMap();
+            
+            saveState();
+            updateUI();
+        }
+        
+        // Calibration functions
+        function openCalibrationModal() {
+            elements.calibrationModal.classList.add('active');
+            
+            // Reset calibration points UI
+            elements.calibrationPointA.classList.add('hidden');
+            elements.calibrationPointB.classList.add('hidden');
+            
+            // Reset form fields
+            elements.pointALat.value = '';
+            elements.pointALon.value = '';
+            elements.pointBLat.value = '';
+            elements.pointBLon.value = '';
+            
+            elements.confirmCalibration.disabled = true;
+        }
+        
+        function closeCalibrationModal() {
+            elements.calibrationModal.classList.remove('active');
+            
+            // Show calibration points if calibration was complete
+            if (state.calibrationComplete) {
+                showCalibrationPoints();
+            }
+        }
+        
+        function handleMapClick(e) {
+            if (!elements.calibrationModal.classList.contains('active')) return;
+            
+            const rect = elements.mapImage.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            if (!elements.calibrationPointA.classList.contains('hidden') && 
+                elements.calibrationPointB.classList.contains('hidden')) {
+                // Set point B
+                state.calibrationPoints.b.x = x;
+                state.calibrationPoints.b.y = y;
+                elements.calibrationPointB.style.left = `${x}px`;
+                elements.calibrationPointB.style.top = `${y}px`;
+                elements.calibrationPointB.classList.remove('hidden');
+                
+                // Enable confirm button if both points have coordinates
+                if (elements.pointALat.value && elements.pointALon.value && 
+                    elements.pointBLat.value && elements.pointBLon.value) {
+                    elements.confirmCalibration.disabled = false;
+                }
+            } else {
+                // Set point A
+                state.calibrationPoints.a.x = x;
+                state.calibrationPoints.a.y = y;
+                elements.calibrationPointA.style.left = `${x}px`;
+                elements.calibrationPointA.style.top = `${y}px`;
+                elements.calibrationPointA.classList.remove('hidden');
+                elements.calibrationPointB.classList.add('hidden');
+                
+                // Disable confirm button until both points are set
+                elements.confirmCalibration.disabled = true;
+            }
+        }
+        
+        function confirmCalibration() {
+            // Get coordinates from form
+            state.calibrationPoints.a.lat = parseFloat(elements.pointALat.value);
+            state.calibrationPoints.a.lon = parseFloat(elements.pointALon.value);
+            state.calibrationPoints.b.lat = parseFloat(elements.pointBLat.value);
+            state.calibrationPoints.b.lon = parseFloat(elements.pointBLon.value);
+            
+            // Calculate scale (pixels per meter)
+            const distancePixels = Math.sqrt(
+                Math.pow(state.calibrationPoints.b.x - state.calibrationPoints.a.x, 2) + 
+                Math.pow(state.calibrationPoints.b.y - state.calibrationPoints.a.y, 2)
+            );
+            
+            const distanceMeters = haversineDistance(
+                state.calibrationPoints.a.lat, state.calibrationPoints.a.lon,
+                state.calibrationPoints.b.lat, state.calibrationPoints.b.lon
+            );
+            
+            state.scale = distancePixels / distanceMeters;
+            
+            // Calculate map rotation relative to true north
+            const mapAngle = Math.atan2(
+                state.calibrationPoints.b.y - state.calibrationPoints.a.y,
+                state.calibrationPoints.b.x - state.calibrationPoints.a.x
+            );
+            
+            const trueAngle = Math.atan2(
+                state.calibrationPoints.b.lon - state.calibrationPoints.a.lon,
+                state.calibrationPoints.b.lat - state.calibrationPoints.a.lat
+            );
+            
+            state.mapRotation = mapAngle - trueAngle;
+            
+            state.calibrationComplete = true;
+            closeCalibrationModal();
+            showCalibrationPoints();
+            
+            // Center the map
+            centerMap();
+            
+            saveState();
+        }
+        
+        function showCalibrationPoints() {
+            if (state.calibrationComplete) {
+                elements.calibrationPointA.style.left = `${state.calibrationPoints.a.x}px`;
+                elements.calibrationPointA.style.top = `${state.calibrationPoints.a.y}px`;
+                elements.calibrationPointB.style.left = `${state.calibrationPoints.b.x}px`;
+                elements.calibrationPointB.style.top = `${state.calibrationPoints.b.y}px`;
+                
+                elements.calibrationPointA.classList.remove('hidden');
+                elements.calibrationPointB.classList.remove('hidden');
+            }
+        }
+        
+        // GPS Functions
+        function toggleGPS() {
+            state.gpsActive = elements.gpsToggle.checked;
+            
+            if (state.gpsActive) {
+                startWatchingPosition();
+            } else {
+                if (state.watchId) {
+                    navigator.geolocation.clearWatch(state.watchId);
+                    state.watchId = null;
+                }
+                elements.userMarker.classList.add('hidden');
+            }
+            
+            saveState();
+            updateUI();
+        }
+        
+        function startWatchingPosition() {
+            if (!navigator.geolocation) return;
+            
+            if (state.watchId) {
+                navigator.geolocation.clearWatch(state.watchId);
+            }
+            
+            state.watchId = navigator.geolocation.watchPosition(
+                handlePositionUpdate,
+                handlePositionError,
+                { enableHighAccuracy: true, maximumAge: 10000, timeout: 5000 }
+            );
+        }
+        
+        function handlePositionUpdate(position) {
+            state.userPosition.lat = position.coords.latitude;
+            state.userPosition.lon = position.coords.longitude;
+            state.userPosition.accuracy = position.coords.accuracy;
+            
+            if (state.calibrationComplete) {
+                updateUserPositionOnMap();
+            }
+            
+            elements.userMarker.classList.remove('hidden');
+        }
+        
+        function handlePositionError(error) {
+            console.error("Geolocation error:", error);
+            elements.gpsStatusText.textContent = "Erreur";
+            
+            switch(error.code) {
+                case error.PERMISSION_DENIED:
+                    alert("L'accès à la géolocalisation a été refusé. Veuillez autoriser l'accès dans les paramètres de votre navigateur.");
+                    break;
+                case error.POSITION_UNAVAILABLE:
+                    alert("Les informations de localisation ne sont pas disponibles.");
+                    break;
+                case error.TIMEOUT:
+                    alert("La requête de localisation a expiré.");
+                    break;
+                case error.UNKNOWN_ERROR:
+                    alert("Une erreur inconnue s'est produite lors de la tentative de localisation.");
+                    break;
+            }
+            
+            elements.gpsToggle.checked = false;
+            state.gpsActive = false;
+            saveState();
+            updateUI();
+        }
+        
+        // Orientation Functions
+        function toggleRotation() {
+            state.rotationActive = elements.rotationToggle.checked;
+            
+            if (state.rotationActive && state.calibrationComplete) {
+                updateMapRotation();
+            }
+            
+            saveState();
+            updateUI();
+        }
+        
+        function handleOrientation(event) {
+            if (!event.alpha || !state.rotationActive || !state.calibrationComplete) return;
+            
+            state.userHeading = event.alpha; // compass heading in degrees
+            updateMapRotation();
+        }
+        
+        // Map Positioning Functions
+        function updateUserPositionOnMap() {
+            if (!state.calibrationComplete) return;
+            
+            // Convert GPS coordinates to map pixels
+            const userPoint = gpsToMapPixels(state.userPosition.lat, state.userPosition.lon);
+            
+            // Position the user marker (always centered)
+            elements.userMarker.style.left = `${userPoint.x}px`;
+            elements.userMarker.style.top = `${userPoint.y}px`;
+            
+            // Calculate the offset needed to keep the user centered
+            const containerWidth = elements.mapContainer.clientWidth;
+            const containerHeight = elements.mapContainer.clientHeight;
+            
+            state.mapOffset.x = containerWidth / 2 - userPoint.x;
+            state.mapOffset.y = containerHeight / 2 - userPoint.y;
+            
+            // Apply the transform
+            updateMapTransform();
+        }
+        
+        function updateMapRotation() {
+            if (!state.calibrationComplete) return;
+            
+            // Calculate the rotation angle based on user heading and map calibration
+            const rotationAngle = (360 - state.userHeading) * (Math.PI / 180) + state.mapRotation;
+            
+            // Apply rotation to the user marker
+            elements.userMarker.style.transform = `rotate(${state.userHeading}deg)`;
+            
+            // Update the map rotation (inverse of user rotation)
+            elements.mapWrapper.style.transform = `rotate(${-state.userHeading}deg)`;
+            
+            // Re-center the map after rotation
+            updateUserPositionOnMap();
+        }
+        
+        function updateMapTransform() {
+            elements.mapWrapper.style.transform = `translate(${state.mapOffset.x}px, ${state.mapOffset.y}px) rotate(${-state.userHeading}deg)`;
+        }
+        
+        function centerMap() {
+            if (!state.mapImage) return;
+            
+            // Center the map in the container
+            const containerWidth = elements.mapContainer.clientWidth;
+            const containerHeight = elements.mapContainer.clientHeight;
+            
+            state.mapOffset.x = (containerWidth - state.mapImage.width) / 2;
+            state.mapOffset.y = (containerHeight - state.mapImage.height) / 2;
+            
+            updateMapTransform();
+        }
+        
+        // Coordinate Conversion Functions
+        function gpsToMapPixels(lat, lon) {
+            // First convert GPS to meters relative to point A
+            const dx = haversineDistance(state.calibrationPoints.a.lat, state.calibrationPoints.a.lon, state.calibrationPoints.a.lat, lon) * 
+                       (lon > state.calibrationPoints.a.lon ? 1 : -1);
+            
+            const dy = haversineDistance(state.calibrationPoints.a.lat, state.calibrationPoints.a.lon, lat, state.calibrationPoints.a.lon) * 
+                       (lat > state.calibrationPoints.a.lat ? -1 : 1);
+            
+            // Then convert meters to pixels using the scale
+            const pixelX = state.calibrationPoints.a.x + dx * state.scale;
+            const pixelY = state.calibrationPoints.a.y + dy * state.scale;
+            
+            return { x: pixelX, y: pixelY };
+        }
+        
+        function haversineDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371e3; // Earth radius in meters
+            const φ1 = lat1 * Math.PI / 180;
+            const φ2 = lat2 * Math.PI / 180;
+            const Δφ = (lat2 - lat1) * Math.PI / 180;
+            const Δλ = (lon2 - lon1) * Math.PI / 180;
+            
+            const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+                      Math.cos(φ1) * Math.cos(φ2) *
+                      Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+            
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            
+            return R * c;
+        }
+        
+        // Help Modal
+        function openHelpModal() {
+            elements.helpModal.classList.add('active');
+        }
+        
+        function closeHelpModal() {
+            elements.helpModal.classList.remove('active');
+        }
+        
+        // Window resize handler
+        window.addEventListener('resize', function() {
+            if (state.calibrationComplete && state.gpsActive && state.userPosition.lat) {
+                updateUserPositionOnMap();
+            } else {
+                centerMap();
+            }
+        });
+        
+        // Initialize the app when DOM is loaded
+        document.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>
